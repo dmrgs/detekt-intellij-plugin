@@ -18,6 +18,8 @@ repositories {
     }
 }
 
+val detektEngine by sourceSets.creating
+
 dependencies {
     constraints {
         runtimeOnly(libs.slf4j.api) {
@@ -25,12 +27,12 @@ dependencies {
         }
     }
 
-    implementation(libs.detekt.api)
-    implementation(libs.detekt.tooling)
-
-    runtimeOnly(libs.detekt.core)
-    runtimeOnly(libs.detekt.rules)
-    runtimeOnly(libs.detekt.formatting)
+    add("detektEngineCompileOnly", sourceSets.main.get().output)
+    add("detektEngineImplementation", libs.detekt.api)
+    add("detektEngineImplementation", libs.detekt.tooling)
+    add("detektEngineRuntimeOnly", libs.detekt.core)
+    add("detektEngineRuntimeOnly", libs.detekt.rules)
+    add("detektEngineRuntimeOnly", libs.detekt.formatting)
 
     testImplementation(libs.detekt.testUtils)
     testImplementation(libs.assertj.core)
@@ -52,8 +54,29 @@ dependencies {
     }
 }
 
+configurations.testRuntimeClasspath {
+    exclude(group = "dev.detekt", module = "detekt-kotlin-analysis-api")
+    exclude(group = "dev.detekt", module = "detekt-kotlin-analysis-api-standalone")
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-compiler")
+}
+
 kotlin {
     jvmToolchain(17)
+}
+
+val detektEngineJar by tasks.registering(Jar::class) {
+    archiveClassifier.set("detekt-engine")
+    from(detektEngine.output)
+    exclude("META-INF/plugin.xml")
+}
+
+tasks.named<Sync>("prepareSandbox") {
+    into("${project.name}/detekt-engine/lib") {
+        from(detektEngineJar)
+        from(detektEngine.runtimeClasspath) {
+            include("*.jar")
+        }
+    }
 }
 
 tasks.withType<Test>().configureEach {

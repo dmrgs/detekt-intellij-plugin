@@ -15,7 +15,6 @@ import io.gitlab.arturbosch.detekt.idea.DetektBundle
 import io.gitlab.arturbosch.detekt.idea.KOTLIN_FILE_EXTENSIONS
 import io.gitlab.arturbosch.detekt.idea.problems.FindingsManager
 import io.gitlab.arturbosch.detekt.idea.util.PluginUtils
-import org.jetbrains.kotlin.backend.common.pop
 import org.jetbrains.kotlin.idea.KotlinLanguage
 
 class RunAnalysisAction : AnAction(PluginUtils.pluginIcon()) {
@@ -65,7 +64,7 @@ class RunAnalysisAction : AnAction(PluginUtils.pluginIcon()) {
         val dirStack = ArrayDeque<VirtualFile>()
         dirStack.addAll(selectedFiles)
         while (dirStack.isNotEmpty()) {
-            val currentVirtualFile = dirStack.pop()
+            val currentVirtualFile = dirStack.removeLast()
             if (currentVirtualFile.isDirectory) {
                 dirStack.addAll(currentVirtualFile.children)
             } else {

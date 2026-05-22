@@ -1,7 +1,7 @@
 package io.gitlab.arturbosch.detekt.idea
 
 import com.intellij.openapi.components.service
-import io.github.detekt.test.utils.resourceAsPath
+import dev.detekt.test.utils.resourceAsPath
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -56,7 +56,7 @@ class ConfiguredServiceTest : MockProjectTestCase() {
 
     @Test
     fun `expect detekt runs successfully`() {
-        val service = ConfiguredService(project)
+        val service = ConfiguredService(project, FakeDetektEngine())
         val testPath = resourceAsPath("testData/Poko.kt")
 
         assertThat(
@@ -70,7 +70,7 @@ class ConfiguredServiceTest : MockProjectTestCase() {
 
     @Test
     fun `special fragments are excluded from analysis`() {
-        val service = ConfiguredService(project)
+        val service = ConfiguredService(project, FakeDetektEngine())
 
         assertThat(service.execute("", SPECIAL_FILENAME_FOR_DEBUGGING, false)).isEmpty()
         assertThat(service.execute("", SPECIAL_FILENAME_AI_SNIPPED, false)).isEmpty()

@@ -1,5 +1,5 @@
 [versions]
-detekt = "1.23.8"
+detekt = "2.0.0-alpha.3"
 # Use -beta[.number] for pre-releases
 detektIJ = "2.4.3"
 assertj = "3.27.6"
@@ -9,12 +9,12 @@ junit4 = "4.13.2"
 slfApi = "2.0.17"
 
 [libraries]
-detekt-core = { group = "io.gitlab.arturbosch.detekt", name = "detekt-core", version.ref = "detekt" }
-detekt-api = { group = "io.gitlab.arturbosch.detekt", name = "detekt-api", version.ref = "detekt" }
-detekt-rules = { group = "io.gitlab.arturbosch.detekt", name = "detekt-rules", version.ref = "detekt" }
-detekt-formatting = { group = "io.gitlab.arturbosch.detekt", name = "detekt-formatting", version.ref = "detekt" }
-detekt-tooling = { group = "io.gitlab.arturbosch.detekt", name = "detekt-tooling", version.ref = "detekt" }
-detekt-testUtils = { group = "io.gitlab.arturbosch.detekt", name = "detekt-test-utils", version.ref = "detekt" }
+detekt-core = { group = "dev.detekt", name = "detekt-core", version.ref = "detekt" }
+detekt-api = { group = "dev.detekt", name = "detekt-api", version.ref = "detekt" }
+detekt-rules = { group = "dev.detekt", name = "detekt-rules", version.ref = "detekt" }
+detekt-formatting = { group = "dev.detekt", name = "detekt-rules-ktlint-wrapper", version.ref = "detekt" }
+detekt-tooling = { group = "dev.detekt", name = "detekt-tooling", version.ref = "detekt" }
+detekt-testUtils = { group = "dev.detekt", name = "detekt-test-utils", version.ref = "detekt" }
 assertj-core = { group = "org.assertj", name = "assertj-core", version.ref = "assertj" }
 junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit5" }
 junit-platform = { group = "org.junit.platform", name = "junit-platform-launcher", version.ref = "junit5Platform" }

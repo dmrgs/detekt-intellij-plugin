@@ -6,22 +6,19 @@ import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.components.service
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiFile
-import io.gitlab.arturbosch.detekt.api.CorrectableCodeSmell
-import io.gitlab.arturbosch.detekt.api.Finding
-import io.gitlab.arturbosch.detekt.api.SeverityLevel
-import io.gitlab.arturbosch.detekt.api.TextLocation
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
 import io.gitlab.arturbosch.detekt.idea.intention.AddToBaselineAction
-import io.gitlab.arturbosch.detekt.idea.intention.AutoCorrectIntention
 import io.gitlab.arturbosch.detekt.idea.util.isDetektEnabled
 import io.gitlab.arturbosch.detekt.idea.util.showNotification
 import org.jetbrains.kotlin.idea.KotlinLanguage
 
-class DetektAnnotator : ExternalAnnotator<PsiFile, List<Finding>>() {
+class DetektAnnotator(
+    private val serviceFactory: (PsiFile) -> ConfiguredService = { ConfiguredService(it.project) },
+) : ExternalAnnotator<PsiFile, List<DetektIssueDto>>() {
 
     override fun collectInformation(file: PsiFile): PsiFile = file
 
-    override fun doAnnotate(collectedInfo: PsiFile): List<Finding> {
+    override fun doAnnotate(collectedInfo: PsiFile): List<DetektIssueDto> {
         if (
             !collectedInfo.project.isDetektEnabled() ||
             !isKotlinFile(collectedInfo)
@@ -29,7 +26,7 @@ class DetektAnnotator : ExternalAnnotator<PsiFile, List<Finding>>() {
             return emptyList()
         }
 
-        val service = ConfiguredService(collectedInfo.project)
+        val service = serviceFactory(collectedInfo)
         val problems = service.validate()
 
         return if (problems.isNotEmpty()) {
@@ -46,20 +43,20 @@ class DetektAnnotator : ExternalAnnotator<PsiFile, List<Finding>>() {
 
     override fun apply(
         file: PsiFile,
-        annotationResult: List<Finding>,
+        annotationResult: List<DetektIssueDto>,
         holder: AnnotationHolder,
     ) {
         val settings = file.project.service<DetektPluginSettings>()
         val hasCustomConfig = settings.configurationFilePaths.isNotEmpty()
-        for (finding in annotationResult) {
-            val textRange = finding.charPosition.toTextRange()
+        for (issue in annotationResult) {
+            val textRange = TextRange.create(issue.textStart, issue.textEnd)
             val message = buildString {
                 append("detekt - ")
-                append(finding.id)
+                append(issue.ruleId)
                 append(": ")
-                append(finding.messageOrDescription())
+                append(issue.message)
             }
-            val severity = getSeverity(finding, hasCustomConfig, settings.treatAsErrors)
+            val severity = getSeverity(issue, hasCustomConfig, settings.treatAsErrors)
             val annotationBuilder = holder.newAnnotation(severity, message)
                 .range(textRange)
 
@@ -67,17 +64,13 @@ class DetektAnnotator : ExternalAnnotator<PsiFile, List<Finding>>() {
                 annotationBuilder.fileLevel()
             }
 
-            if (finding is CorrectableCodeSmell) {
-                annotationBuilder.withFix(AutoCorrectIntention())
-            } else {
-                annotationBuilder.withFix(AddToBaselineAction(finding))
-            }
+            annotationBuilder.withFix(AddToBaselineAction(issue))
 
             annotationBuilder.create()
         }
     }
 
-    private fun getSeverity(finding: Finding, hasCustomConfig: Boolean, treatAsError: Boolean): HighlightSeverity {
+    private fun getSeverity(issue: DetektIssueDto, hasCustomConfig: Boolean, treatAsError: Boolean): HighlightSeverity {
         if (treatAsError) {
             return HighlightSeverity.ERROR
         }
@@ -86,12 +79,10 @@ class DetektAnnotator : ExternalAnnotator<PsiFile, List<Finding>>() {
             return HighlightSeverity.WARNING
         }
 
-        return when (finding.severity) {
-            SeverityLevel.ERROR -> HighlightSeverity.ERROR
-            SeverityLevel.WARNING -> HighlightSeverity.WARNING
-            SeverityLevel.INFO -> HighlightSeverity.WEAK_WARNING
+        return when (issue.severity) {
+            DetektIssueSeverity.Error -> HighlightSeverity.ERROR
+            DetektIssueSeverity.Warning -> HighlightSeverity.WARNING
+            DetektIssueSeverity.Info -> HighlightSeverity.WEAK_WARNING
         }
     }
-
-    private fun TextLocation.toTextRange(): TextRange = TextRange.create(start, end)
 }

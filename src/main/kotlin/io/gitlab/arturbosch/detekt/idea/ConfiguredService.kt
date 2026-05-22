@@ -1,6 +1,5 @@
 package io.gitlab.arturbosch.detekt.idea
 
-import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -8,16 +7,11 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.psi.PsiFile
-import io.github.detekt.tooling.api.DetektProvider
-import io.github.detekt.tooling.api.UnexpectedError
-import io.github.detekt.tooling.api.spec.ProcessingSpec
-import io.github.detekt.tooling.api.spec.RulesSpec
-import io.gitlab.arturbosch.detekt.api.Finding
-import io.gitlab.arturbosch.detekt.api.UnstableApi
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
-import io.gitlab.arturbosch.detekt.idea.util.DirectExecutor
-import io.gitlab.arturbosch.detekt.idea.util.PluginUtils
-import io.gitlab.arturbosch.detekt.idea.util.SimpleAppendable
+import io.gitlab.arturbosch.detekt.idea.engine.DetektEngine
+import io.gitlab.arturbosch.detekt.idea.engine.DetektRunRequest
+import io.gitlab.arturbosch.detekt.idea.engine.DetektRunResult
+import io.gitlab.arturbosch.detekt.idea.engine.IsolatedDetektEngineLoader
 import io.gitlab.arturbosch.detekt.idea.util.absoluteBaselinePath
 import java.io.File
 import java.nio.file.Files
@@ -26,7 +20,10 @@ import java.nio.file.Paths
 import kotlin.io.path.Path
 import kotlin.io.path.exists
 
-class ConfiguredService(private val project: Project) {
+class ConfiguredService(
+    private val project: Project,
+    private val detektEngine: DetektEngine = IsolatedDetektEngineLoader(),
+) {
 
     private val logger = logger<ConfiguredService>()
     private val settings = project.service<DetektPluginSettings>()
@@ -52,44 +49,6 @@ class ConfiguredService(private val project: Project) {
         return messages
     }
 
-    private fun settings(filename: String, autoCorrect: Boolean) = ProcessingSpec {
-        project {
-            basePath = project.guessProjectDir()?.canonicalPath?.let { Paths.get(it) }
-            inputPaths = listOf(Paths.get(filename))
-        }
-        rules {
-            this.autoCorrect = autoCorrect
-            activateAllRules = settings.enableAllRules
-            maxIssuePolicy = RulesSpec.MaxIssuePolicy.AllowAny
-        }
-        config {
-            // Do not throw an error during annotation mode as it is a common scenario
-            // that the IntelliJ plugin is behind detekt core version-wise (new unknown config properties).
-            shouldValidateBeforeAnalysis = false
-            useDefaultConfig = settings.buildUponDefaultConfig
-            configPaths = configPaths()
-        }
-        baseline {
-            path = baseline()
-        }
-        extensions {
-            fromPaths { pluginPaths() }
-            if (!settings.enableFormatting) {
-                disableExtension(FORMATTING_RULE_SET_ID)
-            }
-        }
-        execution {
-            executorService = DirectExecutor()
-        }
-        if (settings.redirectChannels) {
-            logging {
-                debug = settings.debug
-                outputChannel = SimpleAppendable { logger.info(it) }
-                errorChannel = SimpleAppendable { logger.warn(it) } // print to warn as error will trigger report dialog
-            }
-        }
-    }
-
     private fun configPaths(): List<Path> =
         settings.configurationFilePaths
             .asSequence()
@@ -110,19 +69,11 @@ class ConfiguredService(private val project: Project) {
 
     private fun baseline(): Path? = absoluteBaselinePath(project, settings)
 
-    fun execute(file: PsiFile, autoCorrect: Boolean): List<Finding> {
+    fun execute(file: PsiFile, autoCorrect: Boolean): List<DetektIssueDto> {
         val pathToAnalyze = file.virtualFile
             ?.canonicalPath
             ?: return emptyList()
-        val content = runCatching { runReadAction { file.text } }
-            .onFailure {
-                logErrorIfAllowed(
-                    it,
-                    "Unexpected error while reading file content: ${file.virtualFile.path}"
-                )
-            }
-            .getOrThrow()
-        return runCatching { execute(content, pathToAnalyze, autoCorrect) }
+        return runCatching { execute(file.text, pathToAnalyze, autoCorrect) }
             .onFailure { logErrorIfAllowed(it, "Unexpected error while running detekt analysis") }
             .getOrDefault(emptyList())
     }
@@ -134,26 +85,42 @@ class ConfiguredService(private val project: Project) {
         logger.error(message, error)
     }
 
-    @OptIn(UnstableApi::class)
-    fun execute(fileContent: String, filename: String, autoCorrect: Boolean): List<Finding> {
+    fun execute(fileContent: String, filename: String, autoCorrect: Boolean): List<DetektIssueDto> {
         if (filename in SPECIAL_FILES_TO_IGNORE) {
             return emptyList()
         }
 
-        val spec: ProcessingSpec = settings(filename, autoCorrect)
-        val detekt = DetektProvider.load(PluginUtils::class.java.classLoader).get(spec)
         val result = if (autoCorrect) {
-            runWriteAction { detekt.run(fileContent, filename) }
+            runWriteAction { detektEngine.run(request(filename, autoCorrect)) }
         } else {
-            detekt.run(fileContent, filename)
+            detektEngine.run(request(filename, autoCorrect))
         }
+        logEngineOutput(result)
 
-        when (val error = result.error) {
-            is UnexpectedError -> throw error.cause
-            null -> Unit
-            else -> throw error
-        }
+        return result.issues
+    }
 
-        return result.container?.findings?.flatMap { it.value } ?: emptyList()
+    private fun request(filename: String, autoCorrect: Boolean) = DetektRunRequest(
+        filePath = filename,
+        projectBasePath = project.guessProjectDir()?.canonicalPath,
+        configPaths = configPaths().map { it.toString() },
+        pluginPaths = pluginPaths().map { it.toString() },
+        baselinePath = baseline()?.toString(),
+        autoCorrect = autoCorrect,
+        activateAllRules = settings.enableAllRules,
+        buildUponDefaultConfig = settings.buildUponDefaultConfig,
+        enableFormatting = settings.enableFormatting,
+        redirectChannels = settings.redirectChannels,
+        debug = settings.debug,
+    )
+
+    private fun logEngineOutput(result: DetektRunResult) {
+        result.outputMessages.forEach { logger.info(it) }
+        result.errorMessages.forEach { logger.warn(it) }
+    }
+
+    fun addToBaseline(baselineId: String) {
+        val baselinePath = requireNotNull(baseline())
+        detektEngine.addToBaseline(baselinePath.toString(), baselineId)
     }
 }

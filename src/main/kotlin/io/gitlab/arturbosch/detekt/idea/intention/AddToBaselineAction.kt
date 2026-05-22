@@ -7,24 +7,24 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
-import io.github.detekt.tooling.api.BaselineProvider
-import io.gitlab.arturbosch.detekt.api.Finding
+import io.gitlab.arturbosch.detekt.idea.ConfiguredService
 import io.gitlab.arturbosch.detekt.idea.DETEKT
 import io.gitlab.arturbosch.detekt.idea.DetektBundle
+import io.gitlab.arturbosch.detekt.idea.DetektIssueDto
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
 import io.gitlab.arturbosch.detekt.idea.util.absoluteBaselinePath
 import kotlin.io.path.exists
 
-class AddToBaselineAction(private val finding: Finding) : IntentionAction, LowPriorityAction {
+class AddToBaselineAction(private val issue: DetektIssueDto) : IntentionAction, LowPriorityAction {
 
     override fun startInWriteAction(): Boolean = true
 
-    override fun getText(): String = DetektBundle.message("detekt.actions.addToBaseline", finding.id)
+    override fun getText(): String = DetektBundle.message("detekt.actions.addToBaseline", issue.ruleId)
 
     override fun getFamilyName(): String = DETEKT
 
     override fun isAvailable(project: Project, editor: Editor, file: PsiFile): Boolean {
-        val id = finding.compactWithSignature()
+        val id = issue.baselineId
         return id.trim().isNotEmpty() && project.isBaselineDefinedAndValid()
     }
 
@@ -35,15 +35,7 @@ class AddToBaselineAction(private val finding: Finding) : IntentionAction, LowPr
     }
 
     override fun invoke(project: Project, editor: Editor, file: PsiFile) {
-        val settings = project.service<DetektPluginSettings>()
-        val baselinePath = requireNotNull(absoluteBaselinePath(project, settings))
-        val provider = BaselineProvider.load()
-        val baseline = provider.read(baselinePath)
-        val newBaseline = provider.of(
-            baseline.manuallySuppressedIssues + provider.id(finding),
-            baseline.currentIssues,
-        )
-        provider.write(baselinePath, newBaseline)
+        ConfiguredService(project).addToBaseline(issue.baselineId)
         DaemonCodeAnalyzer.getInstance(project).restart()
     }
 }
