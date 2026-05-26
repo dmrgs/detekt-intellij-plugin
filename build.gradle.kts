@@ -19,6 +19,15 @@ repositories {
 }
 
 val detektEngine by sourceSets.creating
+val detektEngineTestSourceSet = sourceSets.create("detektEngineTest")
+
+configurations.named(detektEngineTestSourceSet.implementationConfigurationName) {
+    extendsFrom(configurations.getByName(detektEngine.implementationConfigurationName))
+}
+
+configurations.named(detektEngineTestSourceSet.runtimeOnlyConfigurationName) {
+    extendsFrom(configurations.getByName(detektEngine.runtimeOnlyConfigurationName))
+}
 
 dependencies {
     constraints {
@@ -33,6 +42,14 @@ dependencies {
     add("detektEngineRuntimeOnly", libs.detekt.core)
     add("detektEngineRuntimeOnly", libs.detekt.rules)
     add("detektEngineRuntimeOnly", libs.detekt.formatting)
+
+    runtimeOnly(kotlin("stdlib"))
+
+    add("detektEngineTestImplementation", sourceSets.main.get().output)
+    add("detektEngineTestImplementation", detektEngine.output)
+    add("detektEngineTestImplementation", libs.assertj.core)
+    add("detektEngineTestImplementation", libs.junit.jupiter)
+    add("detektEngineTestRuntimeOnly", libs.junit.platform)
 
     testImplementation(libs.detekt.testUtils)
     testImplementation(libs.assertj.core)
@@ -86,6 +103,69 @@ tasks.withType<Test>().configureEach {
         showExceptions = true
         showCauses = true
         exceptionFormat = TestExceptionFormat.FULL
+    }
+}
+
+tasks.test {
+    exclude("**/ConfiguredPluginVerificationTest.class")
+}
+
+val detektEngineTest by tasks.registering(Test::class) {
+    description = "Runs integration tests for the isolated detekt engine."
+    group = "verification"
+    testClassesDirs = detektEngineTestSourceSet.output.classesDirs
+    classpath = detektEngineTestSourceSet.runtimeClasspath
+    shouldRunAfter(tasks.test)
+}
+
+tasks.check {
+    dependsOn(detektEngineTest)
+}
+
+val configuredPluginVerification by tasks.registering(Test::class) {
+    description = "Runs a configured plugin verification against the sandboxed detekt engine."
+    group = "verification"
+    dependsOn(tasks.named("prepareSandbox"), tasks.named("prepareTest"))
+    testClassesDirs = tasks.test.get().testClassesDirs
+    classpath = tasks.test.get().classpath
+    systemProperty(
+        "detekt.engine.lib.dir",
+        layout.buildDirectory
+            .dir("idea-sandbox/IC-2022.3/plugins/${project.name}/detekt-engine/lib")
+            .get()
+            .asFile
+            .absolutePath
+    )
+    filter {
+        includeTestsMatching("io.gitlab.arturbosch.detekt.idea.ConfiguredPluginVerificationTest")
+    }
+    shouldRunAfter(tasks.test)
+}
+
+val prepareDetekt2ManualProject by tasks.registering(Sync::class) {
+    description = "Prepares a full Gradle Kotlin project for manual detekt 2 verification in runIde."
+    group = "verification"
+    val outputDirectory = layout.buildDirectory.dir("manual/detekt2-kotlin-project")
+    outputs.upToDateWhen { false }
+    doFirst {
+        delete(outputDirectory)
+    }
+    into(outputDirectory)
+    from(layout.projectDirectory.dir("src/test/resources/testProjects/detekt2-kotlin-project"))
+    from(layout.projectDirectory.file("gradlew")) {
+        filePermissions {
+            unix("rwxr-xr-x")
+        }
+    }
+    from(layout.projectDirectory.file("gradlew.bat"))
+    from(layout.projectDirectory.file("gradle/wrapper/gradle-wrapper.jar")) {
+        into("gradle/wrapper")
+    }
+    from(layout.projectDirectory.file("src/test/resources/testData/detekt2/detekt.yml")) {
+        into("config/detekt")
+    }
+    from(layout.projectDirectory.file("src/test/resources/testData/detekt2/ConfiguredPluginSample.kt")) {
+        into("src/main/kotlin")
     }
 }
 

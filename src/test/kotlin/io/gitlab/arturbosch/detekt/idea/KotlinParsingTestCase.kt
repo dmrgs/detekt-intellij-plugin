@@ -39,11 +39,15 @@ open class KotlinParsingTestCase : MockProjectTestCase() {
     }
 
     fun parseFile(testFile: Path): PsiFile {
-        val virtualFile = object : MockVirtualFile(testFile.toString(), testFile.readText()) {
+        val fileText = testFile.readText()
+        val virtualFile = object : MockVirtualFile(testFile.toString(), fileText) {
             // get rid of "MOCK_ROOT:/" prefix, it is not a valid windows path
             override fun getPath(): String = testFile.toString()
         }
-        return MockPsiFile(virtualFile, PsiManager.getInstance(project)).apply {
+        return object : MockPsiFile(virtualFile, PsiManager.getInstance(project)) {
+            override fun getText(): String = fileText
+            override fun getTextLength(): Int = fileText.length
+        }.apply {
             putUserData(TEST_KOTLIN_LANGUAGE_ID_KEY, KotlinLanguage.INSTANCE.id)
         }
     }

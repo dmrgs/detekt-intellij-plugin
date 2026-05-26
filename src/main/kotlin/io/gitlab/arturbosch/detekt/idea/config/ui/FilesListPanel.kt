@@ -10,6 +10,7 @@ import com.intellij.openapi.vcs.changes.ui.VirtualFileListCellRenderer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.JBList
+import java.awt.GraphicsEnvironment
 import javax.swing.DefaultListModel
 import javax.swing.JPanel
 import javax.swing.ListSelectionModel
@@ -24,7 +25,9 @@ internal class FilesListPanel(
 ) {
 
     private val list = JBList(listModel).apply {
-        dragEnabled = true
+        if (!GraphicsEnvironment.isHeadless()) {
+            dragEnabled = true
+        }
         selectionModel.selectionMode = ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
         cellRenderer = VirtualFileListCellRenderer(project)
     }

@@ -1,5 +1,10 @@
 ### Changelog
 
+#### 2.5.0-alpha.3
+
+- Based on detekt 2.0.0-alpha.3
+- Support detekt 2.0 alpha.3 configuration files
+
 #### 2.4.3
 
 - Based on detekt 1.23.8
