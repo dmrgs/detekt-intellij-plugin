@@ -7,6 +7,8 @@ import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.Collections
+import java.util.Enumeration
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
@@ -105,11 +107,29 @@ class IsolatedDetektEngineLoader(
             }
         }
 
+        override fun getResource(name: String): URL? {
+            return if (name.shouldLoadChildFirst()) {
+                findResource(name) ?: super.getResource(name)
+            } else {
+                super.getResource(name)
+            }
+        }
+
+        override fun getResources(name: String): Enumeration<URL> {
+            if (!name.shouldLoadChildFirst()) {
+                return super.getResources(name)
+            }
+
+            val childResources = findResources(name).toList()
+            val parentResources = super.getResources(name).toList()
+            return Collections.enumeration(childResources + parentResources)
+        }
+
         private fun findClassOrNull(name: String): Class<*>? =
             runCatching { findClass(name) }.getOrNull()
 
         private fun String.shouldLoadChildFirst(): Boolean =
-            CHILD_FIRST_PREFIXES.any { startsWith(it) }
+            CHILD_FIRST_PREFIXES.any { startsWith(it) || startsWith(it.replace('.', '/')) }
     }
 
     private companion object {

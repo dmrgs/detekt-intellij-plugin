@@ -1,9 +1,11 @@
 ### Changelog
 
-#### 2.5.0-alpha.3
+#### 2.5.0-alpha.5
 
-- Based on detekt 2.0.0-alpha.3
-- Support detekt 2.0 alpha.3 configuration files
+- Based on detekt 2.0.0-alpha.5
+- Support detekt 2.0 alpha.5 configuration files
+- Run detekt through an isolated engine classloader to avoid IntelliJ Platform dependency conflicts
+- Update editor annotations, findings, and baseline integration for detekt 2 issue data
 
 #### 2.4.3
 
