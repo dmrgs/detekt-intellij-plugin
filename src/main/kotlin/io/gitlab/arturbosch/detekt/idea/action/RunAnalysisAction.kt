@@ -5,6 +5,8 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
@@ -35,12 +37,6 @@ class RunAnalysisAction : AnAction(PluginUtils.pluginIcon()) {
         }
 
         val project = e.project ?: return
-        val psiFiles = runReadAction {
-            findAllFilesRecursively(selectedFiles)
-                .mapNotNull { PsiManager.getInstance(project).findFile(it) }
-                .filter { it.language.id == KotlinLanguage.INSTANCE.id }
-                .toList()
-        }
 
         val job = object : Task.Backgroundable(project, DetektBundle.message("detekt.analysis.run"), true) {
             override fun run(indicator: ProgressIndicator) {
@@ -48,10 +44,32 @@ class RunAnalysisAction : AnAction(PluginUtils.pluginIcon()) {
                 val service = ConfiguredService(project)
                 val findingsManager = FindingsManager.getInstance(project)
                 indicator.checkCanceled()
-                for (psi in psiFiles) {
-                    val findings = service.execute(psi, false)
+
+                for (virtualFile in findAllFilesRecursively(selectedFiles, indicator)) {
                     indicator.checkCanceled()
-                    findingsManager.put(psi.virtualFile, findings)
+                    if (virtualFile.extension !in KOTLIN_FILE_EXTENSIONS) {
+                        continue
+                    }
+
+                    val psi = runReadAction {
+                        indicator.checkCanceled()
+                        PsiManager.getInstance(project).findFile(virtualFile)
+                    } ?: continue
+                    if (psi.language.id != KotlinLanguage.INSTANCE.id) {
+                        continue
+                    }
+
+                    val path = virtualFile.canonicalPath ?: continue
+                    val findings = try {
+                        service.executeFile(path, autoCorrect = false)
+                    } catch (error: ProcessCanceledException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        logger.warn("Unexpected error while running detekt analysis for $path", error)
+                        emptyList()
+                    }
+                    indicator.checkCanceled()
+                    findingsManager.put(virtualFile, findings)
                 }
                 findingsManager.notifyListeners()
             }
@@ -60,10 +78,14 @@ class RunAnalysisAction : AnAction(PluginUtils.pluginIcon()) {
         ProgressManager.getInstance().run(job)
     }
 
-    private fun findAllFilesRecursively(selectedFiles: Array<VirtualFile>): Sequence<VirtualFile> = sequence {
+    private fun findAllFilesRecursively(
+        selectedFiles: Array<VirtualFile>,
+        indicator: ProgressIndicator,
+    ): Sequence<VirtualFile> = sequence {
         val dirStack = ArrayDeque<VirtualFile>()
         dirStack.addAll(selectedFiles)
         while (dirStack.isNotEmpty()) {
+            indicator.checkCanceled()
             val currentVirtualFile = dirStack.removeLast()
             if (currentVirtualFile.isDirectory) {
                 dirStack.addAll(currentVirtualFile.children)
@@ -71,5 +93,10 @@ class RunAnalysisAction : AnAction(PluginUtils.pluginIcon()) {
                 yield(currentVirtualFile)
             }
         }
+    }
+
+    private companion object {
+
+        private val logger = logger<RunAnalysisAction>()
     }
 }

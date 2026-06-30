@@ -6,14 +6,26 @@ import com.intellij.lang.annotation.Annotation
 import com.intellij.lang.annotation.AnnotationBuilder
 import com.intellij.lang.annotation.AnnotationHolder
 import com.intellij.lang.annotation.HighlightSeverity
+import com.intellij.mock.MockPsiFile
+import com.intellij.mock.MockVirtualFile
 import com.intellij.openapi.components.service
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
 import dev.detekt.test.utils.resourceAsPath
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
+import io.gitlab.arturbosch.detekt.idea.engine.DetektEngine
+import io.gitlab.arturbosch.detekt.idea.engine.DetektRunRequest
+import io.gitlab.arturbosch.detekt.idea.engine.DetektRunResult
+import io.gitlab.arturbosch.detekt.idea.intention.AddToBaselineAction
+import io.gitlab.arturbosch.detekt.idea.intention.AutoCorrectIntention
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.jetbrains.kotlin.idea.KotlinLanguage
 import kotlin.io.path.readText
 
 class DetektAnnotatorTest : KotlinParsingTestCase() {
@@ -93,10 +105,101 @@ class DetektAnnotatorTest : KotlinParsingTestCase() {
         assertThat(annotation.isFileLevelAnnotation).isFalse()
     }
 
+    @Test
+    fun `annotator is not allowed to run in dumb mode`() {
+        assertThat(DetektAnnotator()).isNotInstanceOf(DumbAware::class.java)
+    }
+
+    @Test
+    fun `annotator propagates process cancellation from detekt engine`() {
+        project.service<DetektPluginSettings>().enableDetekt = true
+        val psi = parseFile(resourceAsPath("testData/Poko.kt"))
+
+        assertThatThrownBy {
+            DetektAnnotator {
+                ConfiguredService(it.project, ThrowingEngine(ProcessCanceledException()))
+            }.doAnnotate(psi)
+        }.isInstanceOf(ProcessCanceledException::class.java)
+    }
+
+    @Test
+    fun `apply resolves issue ranges from a single source snapshot`() {
+        val sourceText = """
+            class First(
+
+            )
+
+            class Second(
+
+            )
+        """.trimIndent()
+        val psi = CountingPsiFile("Sample.kt", sourceText)
+        val firstBlankStart = sourceText.indexOf("\n\n") + 1
+        val secondBlankStart = sourceText.lastIndexOf("\n\n") + 1
+        val issues = listOf(
+            whitespaceIssue("First", firstBlankStart, firstBlankStart + 1),
+            whitespaceIssue("Second", secondBlankStart, secondBlankStart + 1),
+        )
+
+        DetektAnnotator().apply(psi, issues, RecordingAnnotationHolder(psi))
+
+        assertThat(psi.textReadCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `detekt intentions do not start in write action`() {
+        assertThat(AddToBaselineAction(whitespaceIssue("First", 0, 1)).startInWriteAction()).isFalse()
+        assertThat(AutoCorrectIntention().startInWriteAction()).isFalse()
+    }
+
     private fun runAnnotator(enabled: Boolean): List<DetektIssueDto> {
         project.service<DetektPluginSettings>().enableDetekt = enabled
         val psi = parseFile(resourceAsPath("testData/Poko.kt"))
         return DetektAnnotator { ConfiguredService(it.project, FakeDetektEngine()) }.doAnnotate(psi)
+    }
+
+    private fun whitespaceIssue(name: String, start: Int, end: Int) = DetektIssueDto(
+        ruleId = "EmptyDefaultConstructor",
+        message = "empty constructor",
+        description = "empty",
+        severity = DetektIssueSeverity.Warning,
+        textStart = start,
+        textEnd = end,
+        line = 1,
+        column = 1,
+        filePath = "Sample.kt",
+        baselineId = "EmptyDefaultConstructor:Sample.kt:$name",
+        entitySignature = name,
+    )
+
+    private inner class CountingPsiFile(
+        name: String,
+        private val fileText: String,
+    ) : MockPsiFile(MockVirtualFile(name, fileText), PsiManager.getInstance(project)) {
+
+        var textReadCount = 0
+
+        override fun getText(): String {
+            textReadCount++
+            return fileText
+        }
+
+        override fun getTextLength(): Int = fileText.length
+
+        init {
+            putUserData(TEST_KOTLIN_LANGUAGE_ID_KEY, KotlinLanguage.INSTANCE.id)
+        }
+    }
+
+    private class ThrowingEngine(
+        private val error: RuntimeException,
+    ) : DetektEngine {
+
+        override fun run(request: DetektRunRequest): DetektRunResult {
+            throw error
+        }
+
+        override fun addToBaseline(baselinePath: String, baselineId: String) = Unit
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")

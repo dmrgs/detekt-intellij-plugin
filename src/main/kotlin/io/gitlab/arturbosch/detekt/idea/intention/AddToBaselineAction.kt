@@ -17,7 +17,7 @@ import kotlin.io.path.exists
 
 class AddToBaselineAction(private val issue: DetektIssueDto) : IntentionAction, LowPriorityAction {
 
-    override fun startInWriteAction(): Boolean = true
+    override fun startInWriteAction(): Boolean = false
 
     override fun getText(): String = DetektBundle.message("detekt.actions.addToBaseline", issue.ruleId)
 

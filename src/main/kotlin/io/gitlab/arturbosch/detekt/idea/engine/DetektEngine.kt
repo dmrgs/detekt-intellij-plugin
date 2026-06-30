@@ -21,6 +21,7 @@ data class DetektRunRequest(
     val enableFormatting: Boolean,
     val redirectChannels: Boolean,
     val debug: Boolean,
+    val fileContent: String? = null,
 )
 
 data class DetektRunResult(

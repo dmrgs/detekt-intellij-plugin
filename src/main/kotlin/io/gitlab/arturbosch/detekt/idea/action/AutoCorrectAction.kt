@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
@@ -44,9 +45,14 @@ class AutoCorrectAction : AnAction(PluginUtils.pluginIcon()) {
             logger.trace("Skipping readOnly file: ${virtualFile.path}")
             return
         }
-        runCatching { runAction(project, psiFile) }
-            .onFailure { logger.error("Unexpected error while performing auto correct action", it) }
-            .getOrThrow()
+        try {
+            runAction(project, psiFile)
+        } catch (error: ProcessCanceledException) {
+            throw error
+        } catch (error: Throwable) {
+            logger.error("Unexpected error while performing auto correct action", error)
+            throw error
+        }
     }
 
     internal fun runAction(project: Project, psiFile: PsiFile) {
@@ -55,7 +61,7 @@ class AutoCorrectAction : AnAction(PluginUtils.pluginIcon()) {
         if (problems.isEmpty()) {
             val virtualFile: VirtualFile? = psiFile.virtualFile
             virtualFile?.let { forceUpdateFile(project, it) }
-            service.execute(psiFile, autoCorrect = true)
+            virtualFile?.canonicalPath?.let { service.executeFile(it, autoCorrect = true) }
             virtualFile?.refresh(false, false)
         } else {
             showNotification(problems, project)

@@ -1,7 +1,7 @@
 [versions]
 detekt = "2.0.0-alpha.5"
 # Use -alpha[.number] or -beta[.number] for pre-releases
-detektIJ = "2.5.0-alpha.5"
+detektIJ = "2.5.1-alpha.5"
 assertj = "3.27.6"
 junit5 = "5.14.2"
 junit5Platform = "1.14.2"

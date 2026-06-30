@@ -22,6 +22,7 @@
 
         <projectService serviceImplementation="io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings"/>
         <projectService serviceImplementation="io.gitlab.arturbosch.detekt.idea.config.DetektSettingsMigration"/>
+        <projectService serviceImplementation="io.gitlab.arturbosch.detekt.idea.engine.DetektEngineService"/>
 
         <!--suppress PluginXmlI18n -->
         <projectConfigurable groupId="tools"

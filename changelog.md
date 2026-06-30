@@ -1,5 +1,12 @@
 ### Changelog
 
+#### 2.5.1-alpha.5
+
+- Based on detekt 2.0.0-alpha.5
+- Improve detekt 2 editor analysis performance by reusing the project-scoped engine loader.
+- Avoid unnecessary write actions and improve cancellation handling during analysis and auto-correct.
+- Bound captured detekt output and optimize issue range resolution for large files.
+
 #### 2.5.0-alpha.5
 
 - Based on detekt 2.0.0-alpha.5

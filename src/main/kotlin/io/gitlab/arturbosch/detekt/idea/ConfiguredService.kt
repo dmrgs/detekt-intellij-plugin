@@ -1,6 +1,6 @@
 package io.gitlab.arturbosch.detekt.idea
 
-import com.intellij.openapi.application.runWriteAction
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -9,9 +9,9 @@ import com.intellij.openapi.project.guessProjectDir
 import com.intellij.psi.PsiFile
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
 import io.gitlab.arturbosch.detekt.idea.engine.DetektEngine
+import io.gitlab.arturbosch.detekt.idea.engine.DetektEngineService
 import io.gitlab.arturbosch.detekt.idea.engine.DetektRunRequest
 import io.gitlab.arturbosch.detekt.idea.engine.DetektRunResult
-import io.gitlab.arturbosch.detekt.idea.engine.IsolatedDetektEngineLoader
 import io.gitlab.arturbosch.detekt.idea.util.absoluteBaselinePath
 import java.io.File
 import java.nio.file.Files
@@ -22,7 +22,7 @@ import kotlin.io.path.exists
 
 class ConfiguredService(
     private val project: Project,
-    private val detektEngine: DetektEngine = IsolatedDetektEngineLoader(),
+    private val detektEngine: DetektEngine = project.service<DetektEngineService>().engine,
 ) {
 
     private val logger = logger<ConfiguredService>()
@@ -73,9 +73,19 @@ class ConfiguredService(
         val pathToAnalyze = file.virtualFile
             ?.canonicalPath
             ?: return emptyList()
-        return runCatching { execute(file.text, pathToAnalyze, autoCorrect) }
-            .onFailure { logErrorIfAllowed(it, "Unexpected error while running detekt analysis") }
-            .getOrDefault(emptyList())
+        return try {
+            if (autoCorrect) {
+                executeFile(pathToAnalyze, autoCorrect = true)
+            } else {
+                val content = runReadAction { file.text }
+                execute(content, pathToAnalyze, autoCorrect = false)
+            }
+        } catch (error: ProcessCanceledException) {
+            throw error
+        } catch (error: Throwable) {
+            logErrorIfAllowed(error, "Unexpected error while running detekt analysis")
+            emptyList()
+        }
     }
 
     private fun logErrorIfAllowed(error: Throwable, message: String) {
@@ -86,21 +96,33 @@ class ConfiguredService(
     }
 
     fun execute(fileContent: String, filename: String, autoCorrect: Boolean): List<DetektIssueDto> {
+        return executeRequest(filename, autoCorrect, fileContent.takeUnless { autoCorrect })
+    }
+
+    fun executeFile(filename: String, autoCorrect: Boolean): List<DetektIssueDto> {
+        return executeRequest(filename, autoCorrect, fileContent = null)
+    }
+
+    private fun executeRequest(
+        filename: String,
+        autoCorrect: Boolean,
+        fileContent: String?,
+    ): List<DetektIssueDto> {
         if (filename in SPECIAL_FILES_TO_IGNORE) {
             return emptyList()
         }
 
-        val result = if (autoCorrect) {
-            runWriteAction { detektEngine.run(request(filename, autoCorrect)) }
-        } else {
-            detektEngine.run(request(filename, autoCorrect))
-        }
+        val result = detektEngine.run(request(filename, autoCorrect, fileContent))
         logEngineOutput(result)
 
         return result.issues
     }
 
-    private fun request(filename: String, autoCorrect: Boolean) = DetektRunRequest(
+    private fun request(
+        filename: String,
+        autoCorrect: Boolean,
+        fileContent: String?,
+    ) = DetektRunRequest(
         filePath = filename,
         projectBasePath = project.guessProjectDir()?.canonicalPath,
         configPaths = configPaths().map { it.toString() },
@@ -112,6 +134,7 @@ class ConfiguredService(
         enableFormatting = settings.enableFormatting,
         redirectChannels = settings.redirectChannels,
         debug = settings.debug,
+        fileContent = fileContent,
     )
 
     private fun logEngineOutput(result: DetektRunResult) {

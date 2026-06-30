@@ -6,7 +6,7 @@ import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiFile
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
@@ -17,7 +17,7 @@ import org.jetbrains.kotlin.idea.KotlinLanguage
 
 class DetektAnnotator(
     private val serviceFactory: (PsiFile) -> ConfiguredService = { ConfiguredService(it.project) },
-) : ExternalAnnotator<PsiFile, List<DetektIssueDto>>(), DumbAware {
+) : ExternalAnnotator<PsiFile, List<DetektIssueDto>>() {
 
     override fun collectInformation(file: PsiFile, editor: Editor, hasErrors: Boolean): PsiFile {
         logIfDebug(file) {
@@ -48,6 +48,13 @@ class DetektAnnotator(
         if (!collectedInfo.project.isDetektEnabled()) {
             logIfDebug(collectedInfo) {
                 "Skipping detekt editor annotation for ${collectedInfo.virtualFile?.path ?: collectedInfo.name}: detekt disabled"
+            }
+            return emptyList()
+        }
+
+        if (collectedInfo.project.getService(DumbService::class.java)?.isDumb == true) {
+            logIfDebug(collectedInfo) {
+                "Skipping detekt editor annotation for ${collectedInfo.virtualFile?.path ?: collectedInfo.name}: dumb mode"
             }
             return emptyList()
         }
@@ -94,8 +101,9 @@ class DetektAnnotator(
             logger.info("Applying ${annotationResult.size} detekt editor annotations to ${file.virtualFile?.path ?: file.name}")
         }
         val hasCustomConfig = settings.configurationFilePaths.isNotEmpty()
+        val rangeResolver = VisibleTextRangeResolver(file.text)
         for (issue in annotationResult) {
-            val textRange = file.visibleDetektIssueTextRange(issue)
+            val textRange = rangeResolver.visibleDetektIssueTextRange(issue)
             val message = buildString {
                 append("detekt - ")
                 append(issue.ruleId)
@@ -142,52 +150,112 @@ private inline fun logIfDebug(file: PsiFile, message: () -> String) {
 }
 
 internal fun PsiFile.visibleDetektIssueTextRange(issue: DetektIssueDto): TextRange {
-    return visibleDetektIssueTextRange(text, textLength, issue)
+    return VisibleTextRangeResolver(text).visibleDetektIssueTextRange(issue)
 }
 
 internal fun visibleDetektIssueTextRange(text: String, textLength: Int, issue: DetektIssueDto): TextRange {
-    val start = issue.textStart.coerceIn(0, textLength)
-    val end = issue.textEnd.coerceIn(start, textLength)
-    val initialRange = TextRange.create(start, end)
-
-    if (!initialRange.substring(text).isBlank()) {
-        return initialRange
-    }
-
-    val visibleLineRange = visibleLineRangeNear(text, textLength, start)
-    return visibleLineRange ?: initialRange
+    return VisibleTextRangeResolver(text.take(textLength)).visibleDetektIssueTextRange(issue)
 }
 
-private fun visibleLineRangeNear(text: String, textLength: Int, offset: Int): TextRange? {
-    val currentLineStart = text.lastIndexOf('\n', (offset - 1).coerceAtLeast(0)).let { it + 1 }
-    val previousLineRange = generateSequence(currentLineStart) { lineStart ->
-        if (lineStart == 0) {
-            null
-        } else {
-            text.lastIndexOf('\n', lineStart - 2).let { it + 1 }
+internal class VisibleTextRangeResolver(private val text: String) {
+
+    private val textLength = text.length
+    private val lineStarts = buildLineStarts()
+    private val visibleLineRanges = buildVisibleLineRanges()
+    private val previousVisibleLineRanges = buildPreviousVisibleLineRanges()
+    private val nextVisibleLineRanges = buildNextVisibleLineRanges()
+
+    fun visibleDetektIssueTextRange(issue: DetektIssueDto): TextRange {
+        val start = issue.textStart.coerceIn(0, textLength)
+        val end = issue.textEnd.coerceIn(start, textLength)
+        val initialRange = TextRange.create(start, end)
+
+        if (hasVisibleCharacter(start, end)) {
+            return initialRange
         }
-    }.mapNotNull { trimmedLineRange(text, textLength, it) }
-        .firstOrNull()
 
-    if (previousLineRange != null) {
-        return previousLineRange
+        return visibleLineRangeNear(start) ?: initialRange
     }
 
-    return generateSequence(currentLineStart) { lineStart ->
-        val lineEnd = text.indexOf('\n', lineStart).takeIf { it >= 0 } ?: return@generateSequence null
-        (lineEnd + 1).takeIf { it < textLength }
-    }.mapNotNull { trimmedLineRange(text, textLength, it) }
-        .firstOrNull()
-}
-
-private fun trimmedLineRange(text: String, textLength: Int, lineStart: Int): TextRange? {
-    val lineEnd = text.indexOf('\n', lineStart).takeIf { it >= 0 } ?: textLength
-    val line = text.substring(lineStart, lineEnd)
-    val firstVisible = line.indexOfFirst { !it.isWhitespace() }
-    if (firstVisible < 0) {
-        return null
+    private fun buildLineStarts(): IntArray {
+        val starts = mutableListOf(0)
+        text.forEachIndexed { index, char ->
+            if (char == '\n' && index + 1 < textLength) {
+                starts += index + 1
+            }
+        }
+        return starts.toIntArray()
     }
 
-    val lastVisible = line.indexOfLast { !it.isWhitespace() }
-    return TextRange.create(lineStart + firstVisible, lineStart + lastVisible + 1)
+    private fun hasVisibleCharacter(start: Int, end: Int): Boolean {
+        for (index in start until end) {
+            if (!text[index].isWhitespace()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun visibleLineRangeNear(offset: Int): TextRange? {
+        val currentLineIndex = lineIndex(offset)
+        return previousVisibleLineRanges[currentLineIndex]
+            ?: nextVisibleLineRanges.getOrNull(currentLineIndex + 1)
+    }
+
+    private fun buildVisibleLineRanges(): Array<TextRange?> =
+        Array(lineStarts.size) { lineIndex ->
+            val lineStart = lineStarts[lineIndex]
+            val lineEnd = if (lineIndex + 1 < lineStarts.size) {
+                (lineStarts[lineIndex + 1] - 1).coerceAtLeast(lineStart)
+            } else {
+                textLength
+            }
+
+            var firstVisible = lineStart
+            while (firstVisible < lineEnd && text[firstVisible].isWhitespace()) {
+                firstVisible++
+            }
+            if (firstVisible >= lineEnd) {
+                return@Array null
+            }
+
+            var lastVisible = lineEnd - 1
+            while (lastVisible >= firstVisible && text[lastVisible].isWhitespace()) {
+                lastVisible--
+            }
+            TextRange.create(firstVisible, lastVisible + 1)
+        }
+
+    private fun buildPreviousVisibleLineRanges(): Array<TextRange?> {
+        var previousVisibleLineRange: TextRange? = null
+        return Array(lineStarts.size) { lineIndex ->
+            previousVisibleLineRange = visibleLineRanges[lineIndex] ?: previousVisibleLineRange
+            previousVisibleLineRange
+        }
+    }
+
+    private fun buildNextVisibleLineRanges(): Array<TextRange?> {
+        var nextVisibleLineRange: TextRange? = null
+        val ranges = arrayOfNulls<TextRange>(lineStarts.size)
+        for (lineIndex in lineStarts.lastIndex downTo 0) {
+            nextVisibleLineRange = visibleLineRanges[lineIndex] ?: nextVisibleLineRange
+            ranges[lineIndex] = nextVisibleLineRange
+        }
+        return ranges
+    }
+
+    private fun lineIndex(offset: Int): Int {
+        if (lineStarts.isEmpty()) {
+            return 0
+        }
+
+        val normalizedOffset = offset.coerceIn(0, textLength)
+        val exactIndex = lineStarts.binarySearch(normalizedOffset)
+        return if (exactIndex >= 0) {
+            exactIndex
+        } else {
+            (-exactIndex - 2).coerceAtLeast(0)
+        }
+    }
+
 }

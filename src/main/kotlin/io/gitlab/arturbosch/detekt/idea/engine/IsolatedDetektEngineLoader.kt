@@ -15,7 +15,7 @@ import kotlin.io.path.name
 
 class IsolatedDetektEngineLoader(
     private val engineLibDirectoryProvider: () -> Path = ::findEngineLibDirectory,
-) : DetektEngine {
+) : DetektEngine, AutoCloseable {
 
     @Volatile
     private var loadedEngine: LoadedEngine? = null
@@ -26,6 +26,13 @@ class IsolatedDetektEngineLoader(
     override fun addToBaseline(baselinePath: String, baselineId: String) {
         loaded().withContextClassLoader {
             engine.addToBaseline(baselinePath, baselineId)
+        }
+    }
+
+    override fun close() {
+        synchronized(this) {
+            loadedEngine?.classLoader?.close()
+            loadedEngine = null
         }
     }
 
@@ -77,7 +84,7 @@ class IsolatedDetektEngineLoader(
 
     private data class LoadedEngine(
         val engine: DetektEngine,
-        val classLoader: ClassLoader,
+        val classLoader: ChildFirstDetektClassLoader,
     )
 
     private class ChildFirstDetektClassLoader(

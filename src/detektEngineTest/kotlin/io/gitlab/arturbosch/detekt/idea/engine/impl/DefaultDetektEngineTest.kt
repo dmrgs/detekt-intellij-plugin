@@ -5,6 +5,7 @@ import io.gitlab.arturbosch.detekt.idea.engine.DetektRunRequest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
 
@@ -142,14 +143,107 @@ class DefaultDetektEngineTest {
         assertThat(enabledIssues).anyMatch { it.ruleId == "NoTrailingSpaces" }
     }
 
+    @Test
+    fun `uses source content snapshot when provided`() {
+        val issues = runDetekt(
+            source = "package testData\n\nclass Clean",
+            fileContent = EMPTY_CONSTRUCTOR_SOURCE,
+        )
+
+        assertThat(issues).anySatisfy {
+            assertThat(it.ruleId).isEqualTo("EmptyDefaultConstructor")
+            assertThat(it.filePath).isEqualTo(tempDir.resolve("Sample.kt").toString())
+        }
+    }
+
+    @Test
+    fun `preserves project relative path for source content snapshot`() {
+        val config = writeConfig(
+            "detekt.yml",
+            """
+                empty-blocks:
+                  active: true
+                  EmptyDefaultConstructor:
+                    active: true
+                    excludes:
+                      - '**/generated/**'
+            """.trimIndent(),
+        )
+
+        val issues = runDetekt(
+            source = "package testData\n\nclass Clean",
+            sourcePath = tempDir.resolve("src/generated/Sample.kt"),
+            fileContent = EMPTY_CONSTRUCTOR_SOURCE,
+            configPaths = listOf(config),
+        )
+
+        assertThat(issues).noneMatch { it.ruleId == "EmptyDefaultConstructor" }
+    }
+
+    @Test
+    fun `rewrites source content snapshot paths in captured output`() {
+        val sourcePath = tempDir.resolve("Sample.kt")
+        sourcePath.writeText("package testData\n\nclass Clean")
+
+        val result = engine.run(
+            DetektRunRequest(
+                filePath = sourcePath.toString(),
+                projectBasePath = tempDir.toString(),
+                configPaths = emptyList(),
+                pluginPaths = emptyList(),
+                baselinePath = null,
+                autoCorrect = false,
+                activateAllRules = false,
+                buildUponDefaultConfig = true,
+                enableFormatting = false,
+                redirectChannels = true,
+                debug = false,
+                fileContent = EMPTY_CONSTRUCTOR_SOURCE,
+            )
+        )
+
+        val output = result.outputMessages.joinToString("\n")
+        assertThat(output).contains(sourcePath.toString())
+        assertThat(output).doesNotContain("detekt-intellij-analysis")
+    }
+
+    @Test
+    fun `bounds captured detekt output messages`() {
+        val output = BoundedMessageAppendable(maxMessages = 2, maxChars = 10)
+
+        output.append("12345")
+        output.append("67890")
+        output.append("ignored")
+
+        assertThat(output.messages()).containsExactly(
+            "12345",
+            "67890",
+            "detekt output truncated: 1 message(s) omitted.",
+        )
+    }
+
+    @Test
+    fun `bounds captured detekt output characters`() {
+        val output = BoundedMessageAppendable(maxMessages = 10, maxChars = 5)
+
+        output.append("1234567890")
+
+        assertThat(output.messages()).containsExactly(
+            "12345",
+            "detekt output truncated: 1 message(s) omitted.",
+        )
+    }
+
     private fun runDetekt(
         source: String = EMPTY_CONSTRUCTOR_SOURCE,
+        sourcePath: Path = tempDir.resolve("Sample.kt"),
+        fileContent: String? = null,
         configPaths: List<Path> = emptyList(),
         baselinePath: Path? = null,
         buildUponDefaultConfig: Boolean = true,
         enableFormatting: Boolean = false,
     ): List<DetektIssueDto> {
-        val sourcePath = tempDir.resolve("Sample.kt")
+        sourcePath.parent?.let { Files.createDirectories(it) }
         sourcePath.writeText(source)
 
         return engine.run(
@@ -165,6 +259,7 @@ class DefaultDetektEngineTest {
                 enableFormatting = enableFormatting,
                 redirectChannels = true,
                 debug = false,
+                fileContent = fileContent,
             )
         ).issues
     }

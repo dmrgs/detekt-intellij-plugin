@@ -13,6 +13,7 @@ import com.intellij.psi.impl.PsiFileFactoryImpl
 import com.intellij.psi.impl.PsiManagerImpl
 import io.gitlab.arturbosch.detekt.idea.config.DetektPluginSettings
 import io.gitlab.arturbosch.detekt.idea.config.DetektSettingsMigration
+import io.gitlab.arturbosch.detekt.idea.engine.DetektEngineService
 
 fun mockProject(): MockProject =
     object : MockProject(null, {}) {
@@ -20,6 +21,7 @@ fun mockProject(): MockProject =
     }.apply {
         registerService(DetektPluginSettings::class.java)
         registerService(DetektSettingsMigration::class.java)
+        registerService(DetektEngineService::class.java)
     }
 
 fun heavyMockProject(rootDisposable: Disposable): MockProject = mockProject().apply {
